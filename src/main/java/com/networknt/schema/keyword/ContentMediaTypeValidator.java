@@ -42,6 +42,7 @@ import com.networknt.schema.utils.TypeFactory;
 public class ContentMediaTypeValidator extends BaseKeywordValidator {
     private static final String PATTERN_STRING = "(application|audio|font|example|image|message|model|multipart|text|video|x-(?:[0-9A-Za-z!#$%&'*+.^_`|~-]+))/([0-9A-Za-z!#$%&'*+.^_`|~-]+)((?:[ \t]*;[ \t]*[0-9A-Za-z!#$%&'*+.^_`|~-]+=(?:[0-9A-Za-z!#$%&'*+.^_`|~-]+|\"(?:[^\"\\\\]|\\.)*\"))*)";
     private static final Pattern PATTERN = Pattern.compile(PATTERN_STRING, Pattern.CASE_INSENSITIVE);
+    private static final Pattern IDENTITY_ENCODINGS = Pattern.compile("7bit|8bit|binary", Pattern.CASE_INSENSITIVE);
     private final String contentMediaType;
 
     /**
@@ -71,7 +72,7 @@ public class ContentMediaTypeValidator extends BaseKeywordValidator {
                 encoding = node.asString();
             }
             String data = value;
-            if ("base64".equals(encoding)) {
+            if (ContentEncodingValidator.isBase64(encoding)) {
                 try {
                     data = StandardCharsets.UTF_8.newDecoder()
                             .decode(ByteBuffer.wrap(Base64.getDecoder().decode(value))).toString();
@@ -80,6 +81,9 @@ public class ContentMediaTypeValidator extends BaseKeywordValidator {
                 } catch (CharacterCodingException e) {
                     return false; // The decoded bytes are not valid UTF-8
                 }
+            } else if (encoding != null && !IDENTITY_ENCODINGS.matcher(encoding).matches()) {
+                // Do not validate encoded bytes as JSON when this implementation cannot decode them.
+                return true;
             }
             // Validate the json
             try {

@@ -25,6 +25,8 @@ import com.networknt.schema.SchemaContext;
 import com.networknt.schema.annotation.Annotation;
 import com.networknt.schema.path.NodePath;
 
+import static com.networknt.schema.SpecificationVersionRange.MIN_DRAFT_2020_12;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -41,12 +43,17 @@ public class ContainsValidator extends BaseKeywordValidator {
 
     private final Schema schema;
     private final boolean hasMinContains;
+    private final boolean producesContainsAnnotation;
 
     private final CountLimit min;
     private final CountLimit max;
 
     public ContainsValidator(SchemaLocation schemaLocation, JsonNode schemaNode, Schema parentSchema, SchemaContext schemaContext) {
         super(KeywordType.CONTAINS, schemaNode, schemaLocation, parentSchema, schemaContext);
+
+        // A $ref can cross dialects. Only the dialect defining contains can produce its index annotation.
+        this.producesContainsAnnotation = MIN_DRAFT_2020_12.getVersions()
+                .contains(schemaContext.getDialect().getSpecificationVersion());
 
         // Draft 6 added the contains keyword but maxContains and minContains first
         // appeared in Draft 2019-09. They only apply when the dialect has them, so
@@ -120,7 +127,8 @@ public class ContainsValidator extends BaseKeywordValidator {
             // be present if the instance array to which this keyword's schema applies is
             // empty.
             
-            if (collectAnnotations || collectAnnotations(executionContext, "contains")) {
+            if (this.producesContainsAnnotation
+                    && (collectAnnotations || collectAnnotations(executionContext, "contains"))) {
                 if (actual == i) {
                     // evaluated all
                     executionContext.getAnnotations()

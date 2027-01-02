@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.networknt.schema.dialect.Dialect;
 import com.networknt.schema.dialect.Dialects;
@@ -232,5 +233,44 @@ class UnevaluatedItemsValidatorTest {
                 .stream().map(error -> error.getKeyword() + "|" + error.getInstanceLocation() + "|"
                         + error.getEvaluationPath())
                 .collect(Collectors.toList());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"http://json-schema.org/draft-07/schema#", "https://json-schema.org/draft/2019-09/schema"})
+    void containsInOlderReferencedSchemaDoesNotEvaluateItems(String dialect) {
+        String iri = "https://www.example.org/older.json";
+        String referenced = """
+                {"$schema":"%s","contains":{"type":"string"}}
+                """.formatted(dialect);
+        Schema schema = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12,
+                builder -> builder.schemas(Map.of(iri, referenced))).getSchema("""
+                {"$ref":"https://www.example.org/older.json","unevaluatedItems":false}
+                """);
+        List<Error> errors = schema.validate("[\"a\"]", InputFormat.JSON);
+        assertEquals(1, errors.size());
+        assertEquals("unevaluatedItems", errors.get(0).getKeyword());
+    }
+
+    static Stream<Arguments> containsArguments() {
+        String contains = "{\"contains\":{\"type\":\"string\"},\"unevaluatedItems\":false}";
+        String tuple = "\":[true],\"contains\":{\"type\":\"string\"},\"unevaluatedItems\":{\"type\":\"integer\"}}";
+        return Stream.of(
+                // "contains" only evaluates items since Draft 2020-12
+                Arguments.of(SpecificationVersion.DRAFT_2019_09, contains, "[\"a\"]", 1),
+                Arguments.of(SpecificationVersion.DRAFT_2020_12, contains, "[\"a\"]", 0),
+                Arguments.of(SpecificationVersion.DRAFT_2019_09, contains, "[\"a\",1]", 2),
+                Arguments.of(SpecificationVersion.DRAFT_2020_12, contains, "[\"a\",1]", 1),
+                Arguments.of(SpecificationVersion.DRAFT_2019_09, "{\"items" + tuple, "[\"a\",1,\"b\"]", 1),
+                Arguments.of(SpecificationVersion.DRAFT_2019_09, "{\"items" + tuple, "[\"a\",1,2]", 0),
+                Arguments.of(SpecificationVersion.DRAFT_2020_12, "{\"prefixItems" + tuple, "[\"a\",1,\"b\"]", 0));
+    }
+
+    @ParameterizedTest
+    @MethodSource("containsArguments")
+    void containsEvaluatesItemsSinceDraft202012(SpecificationVersion version, String schemaData, String inputData,
+            int expectedErrors) {
+        Schema schema = SchemaRegistry.withDefaultDialect(version).getSchema(schemaData);
+        List<Error> messages = schema.validate(inputData, InputFormat.JSON);
+        assertEquals(expectedErrors, messages.size(), () -> messages.toString());
     }
 }

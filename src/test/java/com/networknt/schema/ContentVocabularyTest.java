@@ -208,6 +208,87 @@ class ContentVocabularyTest {
                 .stream().map(Error::getKeyword).toList());
     }
 
+    private static Stream<Arguments> jsonMediaTypesAndEncodings() {
+        return Stream.of("application/json", "application/json; charset=utf-8", "Application/JSON; Charset=UTF-8")
+                .flatMap(mediaType -> Stream.of(
+                        Arguments.of(mediaType, "base64url", "e30"),
+                        Arguments.of(mediaType, "BASE64URL", "e30"),
+                        Arguments.of(mediaType, "base32", "PN6Q===="),
+                        Arguments.of(mediaType, "base16", "7B7D"),
+                        Arguments.of(mediaType, "gzip", "not-json"),
+                        Arguments.of(mediaType, "ba\u017Fe64", "not-json")));
+    }
+
+    @ParameterizedTest
+    @MethodSource("jsonMediaTypesAndEncodings")
+    void draft7DoesNotParseUndecodedContentAsJson(String mediaType, String encoding, String instance) {
+        Schema schema = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_7).getSchema(
+                MAPPER.createObjectNode().put("contentMediaType", mediaType).put("contentEncoding", encoding));
+        assertTrue(schema.validate(StringNode.valueOf(instance)).isEmpty());
+        // Unknown encodings are not asserted and the media validator has not decoded them.
+        assertTrue(schema.validate(StringNode.valueOf("not-json!")).isEmpty());
+    }
+
+    private static Stream<Arguments> base64MediaTypesAndEncodings() {
+        return Stream.of("application/json", "Application/JSON; charset=UTF-8")
+                .flatMap(mediaType -> Stream.of("base64", "Base64", "BASE64", "bAsE64")
+                        .map(encoding -> Arguments.of(mediaType, encoding)));
+    }
+
+    @ParameterizedTest
+    @MethodSource("base64MediaTypesAndEncodings")
+    void draft7ValidatesBase64CaseInsensitively(String mediaType, String encoding) {
+        SchemaRegistry registry = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_7);
+        Schema schema = registry.getSchema(
+                MAPPER.createObjectNode().put("contentMediaType", mediaType).put("contentEncoding", encoding));
+        assertTrue(schema.validate(StringNode.valueOf("e30=")).isEmpty());
+        assertEquals(List.of("contentMediaType"), schema.validate(StringNode.valueOf("bm90LWpzb24="))
+                .stream().map(Error::getKeyword).toList());
+        assertEquals(List.of("contentMediaType"), schema.validate(StringNode.valueOf("Iv8i"))
+                .stream().map(Error::getKeyword).toList());
+        assertEquals(List.of("contentEncoding"), schema.validate(StringNode.valueOf("not base64!"))
+                .stream().map(Error::getKeyword).toList());
+        Schema encodingOnly = registry.getSchema(MAPPER.createObjectNode().put("contentEncoding", encoding));
+        assertEquals(List.of("contentEncoding"), encodingOnly.validate(StringNode.valueOf("not base64!"))
+                .stream().map(Error::getKeyword).toList());
+    }
+
+    private static Stream<Arguments> identityMediaTypesAndEncodings() {
+        return Stream.of("application/json", "application/json; charset=utf-8")
+                .flatMap(mediaType -> Stream.of("7bit", "7BIT", "8bit", "8BIT", "binary", "BINARY")
+                        .map(encoding -> Arguments.of(mediaType, encoding)));
+    }
+
+    @ParameterizedTest
+    @MethodSource("identityMediaTypesAndEncodings")
+    void draft7ParsesIdentityEncodedJson(String mediaType, String encoding) {
+        Schema schema = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_7).getSchema(
+                MAPPER.createObjectNode().put("contentMediaType", mediaType).put("contentEncoding", encoding));
+        assertTrue(schema.validate(StringNode.valueOf("{}")).isEmpty());
+        assertEquals(List.of("contentMediaType"), schema.validate(StringNode.valueOf("not-json"))
+                .stream().map(Error::getKeyword).toList());
+    }
+
+    @Test
+    void draft7StillRejectsInvalidMediaTypeWithUnknownEncoding() {
+        Schema schema = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_7).getSchema(
+                MAPPER.createObjectNode().put("contentMediaType", "application/json; charset")
+                        .put("contentEncoding", "base64url"));
+        assertEquals(List.of("contentMediaType"), schema.validate(StringNode.valueOf("e30"))
+                .stream().map(Error::getKeyword).toList());
+    }
+
+    @ParameterizedTest
+    @MethodSource("modernDrafts")
+    void mixedCaseContentEncodingRemainsAnnotationOnly(SpecificationVersion draft) {
+        String mediaType = "Application/JSON; charset=UTF-8";
+        Schema schema = SchemaRegistry.withDefaultDialect(draft).getSchema(
+                MAPPER.createObjectNode().put("contentMediaType", mediaType).put("contentEncoding", "Base64"));
+        Result result = validate(schema, "\"not base64!\"");
+        assertTrue(result.getErrors().isEmpty());
+        assertEquals(Map.of("contentMediaType", mediaType, "contentEncoding", "Base64"), contentAnnotations(result));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"Text/plain", "APPLICATION/JWT", "X-Custom/data", "TEXT/plain; Charset=UTF-8"})
     void draft7AcceptsCaseInsensitiveNonJsonMediaTypes(String mediaType) {

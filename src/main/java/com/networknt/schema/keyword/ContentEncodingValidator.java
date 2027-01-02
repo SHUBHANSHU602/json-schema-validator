@@ -26,6 +26,7 @@ import com.networknt.schema.utils.TypeFactory;
 import com.networknt.schema.SchemaContext;
 
 import java.util.Base64;
+import java.util.regex.Pattern;
 
 /**
  * {@link KeywordValidator} for contentEncoding.
@@ -34,6 +35,7 @@ import java.util.Base64;
  * errors.
  */
 public class ContentEncodingValidator extends BaseKeywordValidator {
+    private static final Pattern BASE64 = Pattern.compile("base64", Pattern.CASE_INSENSITIVE);
     private final String contentEncoding;
 
     /**
@@ -50,8 +52,12 @@ public class ContentEncodingValidator extends BaseKeywordValidator {
         this.contentEncoding = schemaNode.asString();
     }
 
+    static boolean isBase64(String encoding) {
+        return encoding != null && BASE64.matcher(encoding).matches();
+    }
+
     private boolean matches(String value) {
-        if ("base64".equals(this.contentEncoding)) {
+        if (isBase64(this.contentEncoding)) {
             try {
                 Base64.getDecoder().decode(value);
                 return true;
