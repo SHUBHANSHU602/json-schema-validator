@@ -51,6 +51,20 @@ public class UnevaluatedItemsValidator extends BaseKeywordValidator {
 
     @Override
     public void validate(ExecutionContext executionContext, JsonNode node, JsonNode rootNode, NodePath instanceLocation) {
+        evaluate(executionContext, node, rootNode, instanceLocation, false);
+    }
+
+    @Override
+    public void walk(ExecutionContext executionContext, JsonNode node, JsonNode rootNode, NodePath instanceLocation,
+            boolean shouldValidateSchema) {
+        // Identifying unevaluated items requires annotations from successful validation.
+        if (shouldValidateSchema && node != null) {
+            evaluate(executionContext, node, rootNode, instanceLocation, true);
+        }
+    }
+
+    private void evaluate(ExecutionContext executionContext, JsonNode node, JsonNode rootNode,
+            NodePath instanceLocation, boolean walk) {
         if (!node.isArray()) {
             return;
         }
@@ -157,7 +171,8 @@ public class UnevaluatedItemsValidator extends BaseKeywordValidator {
         if (!valid) {
             int currentErrors = executionContext.getErrors().size();
             // Get all the "contains" for the instanceLocation
-            List<Annotation> contains = instanceLocationAnnotations.stream()
+            // In Draft 2019-09 "contains" has no annotation result and does not evaluate items
+            List<Annotation> contains = !isMinV202012 ? Collections.emptyList() : instanceLocationAnnotations.stream()
                     .filter(a -> "contains".equals(a.getKeyword())).filter(schemaNodeAnnotationFilter)
                     .filter(adjacentEvaluationPathFilter).filter(validEvaluationPathFilter).collect(Collectors.toList());
 
@@ -173,8 +188,11 @@ public class UnevaluatedItemsValidator extends BaseKeywordValidator {
             }
 
             if (!containsEvaluatedAll) {
-                // Start evaluating from the valid count
-                for (int x = validCount; x < node.size(); x++) {
+                // Child listeners may modify the array. Keep the items that the annotations describe.
+                int size = node.size();
+                List<JsonNode> originalItems = walk && !this.schemaNode.isBoolean()
+                        ? new ArrayList<>(node.values()) : Collections.emptyList();
+                for (int x = validCount; x < size; x++) {
                     // The schema is either "false" or an object schema
                     if (!containsEvaluated.contains(x)) {
                         if (this.schemaNode.isBoolean() && this.schemaNode.booleanValue() == false) {
@@ -182,9 +200,10 @@ public class UnevaluatedItemsValidator extends BaseKeywordValidator {
                             executionContext.addError(error().instanceNode(node).instanceLocation(instanceLocation).arguments(x)
                                     .evaluationPath(executionContext.getEvaluationPath()).locale(executionContext.getExecutionConfig().getLocale())
                                     .build());
+                        } else if (walk) {
+                            this.schema.walk(executionContext, originalItems.get(x), rootNode, instanceLocation.append(x), true);
                         } else {
-                            // Schema errors will be reported as is
-                            this.schema.validate(executionContext, node.get(x), node, instanceLocation.append(x));
+                            this.schema.validate(executionContext, node.get(x), rootNode, instanceLocation.append(x));
                         }
                         evaluated = true;
                     }
