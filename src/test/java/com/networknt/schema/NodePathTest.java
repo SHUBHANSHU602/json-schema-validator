@@ -17,11 +17,14 @@ package com.networknt.schema;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.io.InputStream;
+import java.lang.reflect.Constructor;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
@@ -189,7 +192,11 @@ class NodePathTest {
         private final int id;
 
         Root(int id) {
-            super(PathType.JSON_POINTER);
+            this(id, PathType.JSON_POINTER);
+        }
+
+        Root(int id, PathType type) {
+            super(type);
             this.id = id;
         }
 
@@ -231,6 +238,106 @@ class NodePathTest {
         NodePath equivalent = new Root(1).append("id");
         assertEquals(first, equivalent);
         assertEquals(0, first.compareTo(equivalent));
+    }
+
+    private static class InheritedRoot extends NodePath {
+        InheritedRoot(PathType type) {
+            super(type);
+        }
+    }
+
+    @Test
+    void compareToIsAntisymmetricForMixedRootClasses() {
+        for (PathType type : PathType.values()) {
+            NodePath plain = new NodePath(type).append("z");
+            for (NodePath custom : List.of(new Root(1).append("a"), new InheritedRoot(PathType.JSON_POINTER).append("a"))) {
+                assertEquals(-Integer.signum(plain.compareTo(custom)), Integer.signum(custom.compareTo(plain)));
+            }
+        }
+    }
+
+    @Test
+    void compareToKeepsDistinctRootClassesAndIdsInSortedCollections() {
+        NodePath plain = new NodePath(PathType.JSON_POINTER).append("id");
+        NodePath custom = new Root(1).append("id");
+        NodePath other = new Root(2).append("id");
+        NodePath inherited = new InheritedRoot(PathType.JSON_POINTER).append("id");
+        List<NodePath> paths = List.of(plain, custom, other, inherited);
+        assertEquals(new HashSet<>(paths), new TreeSet<>(paths));
+        assertEquals(paths.size(), new TreeSet<>(paths).size());
+    }
+
+    private static NodePath rootFromSeparateClassLoader(byte[] bytes) throws Exception {
+        Class<?> rootClass = new ClassLoader(NodePathTest.class.getClassLoader()) {
+            Class<?> defineRoot() {
+                return defineClass(InheritedRoot.class.getName(), bytes, 0, bytes.length);
+            }
+        }.defineRoot();
+        Constructor<?> constructor = rootClass.getDeclaredConstructor(PathType.class);
+        constructor.setAccessible(true);
+        return (NodePath) constructor.newInstance(PathType.JSON_POINTER);
+    }
+
+    @Test
+    void compareToDistinguishesRootClassesWithTheSameBinaryName() throws Exception {
+        String resource = "/" + InheritedRoot.class.getName().replace('.', '/') + ".class";
+        byte[] bytes;
+        try (InputStream input = InheritedRoot.class.getResourceAsStream(resource)) {
+            assertNotNull(input);
+            bytes = input.readAllBytes();
+        }
+        NodePath first = rootFromSeparateClassLoader(bytes).append("id");
+        NodePath second = rootFromSeparateClassLoader(bytes).append("id");
+        assertNotEquals(first, second);
+        assertNotEquals(0, first.compareTo(second));
+        assertEquals(-Integer.signum(first.compareTo(second)), Integer.signum(second.compareTo(first)));
+        assertEquals(2, new TreeSet<>(List.of(first, second)).size());
+    }
+
+    @Test
+    void compareToSatisfiesContractForMixedRootTypesAndClasses() {
+        List<NodePath> roots = new ArrayList<>();
+        for (PathType type : PathType.values()) {
+            roots.add(new NodePath(type));
+            roots.add(new InheritedRoot(type));
+        }
+        roots.add(new Root(1));
+        roots.add(new Root(2));
+        roots.add(new Root(3, PathType.LEGACY));
+        // Mix depths, numeric indexes and numeric property names.
+        List<NodePath> paths = new ArrayList<>();
+        for (NodePath root : roots) {
+            Collections.addAll(paths, root, root.append("a"), root.append("z"), root.append(0),
+                    root.append("0"), root.append("0").append("z"), root.append(0).append("a"),
+                    root.append("a").append("z"), root.append("a").append("a"));
+        }
+        for (NodePath left : paths) {
+            for (NodePath right : paths) {
+                int comparison = left.compareTo(right);
+                assertEquals(-Integer.signum(comparison), Integer.signum(right.compareTo(left)));
+                assertEquals(left.equals(right), comparison == 0);
+            }
+        }
+        List<NodePath> ordered = new ArrayList<>(paths);
+        Collections.sort(ordered);
+        for (int i = 0; i < ordered.size(); i++) {
+            for (int j = i + 1; j < ordered.size(); j++) {
+                assertTrue(ordered.get(i).compareTo(ordered.get(j)) <= 0);
+            }
+        }
+
+        Random random = new Random(1553);
+        for (int trial = 0; trial < 2000; trial++) {
+            List<NodePath> sample = new ArrayList<>();
+            for (int i = 0; i < 64; i++) {
+                sample.add(paths.get(random.nextInt(paths.size())));
+            }
+            Collections.sort(sample);
+            TreeSet<NodePath> sorted = new TreeSet<>(sample);
+            assertEquals(new HashSet<>(sample), sorted);
+            assertEquals(new HashSet<>(sample).size(), sorted.size());
+            assertTrue(sorted.containsAll(sample));
+        }
     }
 
     @Test

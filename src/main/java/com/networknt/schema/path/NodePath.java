@@ -17,11 +17,21 @@ package com.networknt.schema.path;
 
 import java.util.ArrayDeque;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Represents a path to a JSON node.
  */
 public class NodePath implements Comparable<NodePath>, Path {
+    // Distinct class loaders can define classes with the same binary name.
+    private static final AtomicLong NEXT_ROOT_CLASS_ORDER = new AtomicLong();
+    private static final ClassValue<Long> ROOT_CLASS_ORDER = new ClassValue<Long>() {
+        @Override
+        protected Long computeValue(Class<?> type) {
+            return NEXT_ROOT_CLASS_ORDER.getAndIncrement();
+        }
+    };
+
     private final PathType type;
     private final NodePath parent;
 
@@ -266,11 +276,18 @@ public class NodePath implements Comparable<NodePath>, Path {
 
     @Override
     public int compareTo(NodePath other) {
+        // Compare root classes before names/types so roots with custom ordering do
+        // not interleave inconsistently with roots using the default comparison.
+        if (this.parent == null && other.parent == null && getClass() != other.getClass()) {
+            int byName = getClass().getName().compareTo(other.getClass().getName());
+            return byName != 0 ? byName : Long.compare(ROOT_CLASS_ORDER.get(getClass()),
+                    ROOT_CLASS_ORDER.get(other.getClass()));
+        }
         int result = comparePathNames(other);
         if (result != 0) {
             return result;
         }
-        // Keep the existing depth and name ordering; disambiguate only equal names.
+        // Root ordering and names take precedence; disambiguate remaining structural ties.
         if (this.type != other.type) {
             return Integer.compare(this.type == null ? -1 : this.type.ordinal(),
                     other.type == null ? -1 : other.type.ordinal());
@@ -290,8 +307,11 @@ public class NodePath implements Comparable<NodePath>, Path {
         } else if (this.parent == null && other.parent != null) {
             return -1;
         } else if (this.parent != null && other.parent != null) {
-            // Preserve custom root comparison while deferring built-in structural ties.
-            int result = this.parent.getClass() == NodePath.class ? this.parent.comparePathNames(other.parent)
+            // Defer structural ties until all names match for ordinary paths.
+            // Use virtual comparison for custom roots, symmetrically in both directions.
+            boolean compareNames = this.parent.parent != null || other.parent.parent != null
+                    || this.parent.getClass() == NodePath.class && other.parent.getClass() == NodePath.class;
+            int result = compareNames ? this.parent.comparePathNames(other.parent)
                     : this.parent.compareTo(other.parent);
             if (result != 0) {
                 return result;
